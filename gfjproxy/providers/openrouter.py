@@ -46,7 +46,17 @@ def openrouter_generate_content(
             openrouter_request["frequency_penalty"] = value
         elif key == "repetition_penalty":
             openrouter_request["presence_penalty"] = value
-
+   
+    if (settings or {}).get("search"):
+        openrouter_request["tools"] = [
+            {
+                "type": "openrouter:web_search",
+                "parameters": {
+                    "engine": "native"
+                }
+            }
+        ]
+        
     headers = {
         "Authorization": f"Bearer {api_key}",
         "HTTP-Referer": PROXY_URL,
