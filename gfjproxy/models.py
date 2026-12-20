@@ -59,6 +59,7 @@ class JaiRequest:
     repetition_penalty: float = 0.0
     top_k: int = 0
     top_p: float = 0.0
+    reasoning_effort: str | None = None
 
     # Request URL
     quiet: bool = False
@@ -134,6 +135,19 @@ class JaiRequest:
 
         if repetition_penalty := data.get("repetition_penalty"):
             jai_req.repetition_penalty = repetition_penalty
+
+        # Read reasoning effort from JanitorAI
+        effort = data.get("reasoning_effort")
+        reasoning = data.get("reasoning")
+
+        if isinstance(reasoning, dict):
+            effort = reasoning.get("effort") or effort
+
+        if isinstance(effort, str):
+            effort = effort.lower().strip()
+
+            if effort in ("low", "medium", "high"):
+                jai_req.reasoning_effort = effort
 
         return jai_req
 
