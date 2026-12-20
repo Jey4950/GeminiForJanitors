@@ -1,14 +1,10 @@
-"""Data models.
-
-The name of some fields in here may not match with the source they are from."""
+"""Data models for JanitorAI requests and results."""
 
 from dataclasses import dataclass, field
 from json import loads
 
 from .commands import Command, parse_message, strip_message
 from .utils import comma_split
-
-################################################################################
 
 
 @dataclass(kw_only=True, slots=True)
@@ -27,16 +23,13 @@ class JaiMessage:
             raise TypeError("Invalid data")
 
         jai_msg = JaiMessage()
-
         if role := data.get("role"):
             jai_msg.role = role
-
         if content := data.get("content"):
             if role == "user":
                 jai_msg.commands, jai_msg.content = parse_message(content)
             else:
                 jai_msg.content = strip_message(content)
-
         return jai_msg
 
 
@@ -44,12 +37,10 @@ class JaiMessage:
 class JaiRequest:
     """JanitorAI Request."""
 
-    # Authorization header
     api_key: str = ""
     api_key_index: int = 1
     api_key_count: int = 1
 
-    # Request body
     max_tokens: int = 0
     messages: list[JaiMessage] = field(default_factory=list)
     models: dict[str, str] = field(default_factory=dict)
@@ -61,11 +52,9 @@ class JaiRequest:
     top_p: float = 0.0
     reasoning_effort: str | None = None
 
-    # Request URL
     quiet: bool = False
-    quiet_commands: bool = False  # Only for testing
+    quiet_commands: bool = False
 
-    # Commands
     use_fixturns: bool = False
     use_btrick: bool = False
     use_dice_char: bool = False
@@ -80,12 +69,7 @@ class JaiRequest:
     advsettings: dict[str, bool] = field(default_factory=dict)
 
     def append_message(self, role: str, content: str):
-        self.messages.append(
-            JaiMessage(
-                content=content,
-                role=role,
-            )
-        )
+        self.messages.append(JaiMessage(content=content, role=role))
 
     @staticmethod
     def parse(data: dict | str):
@@ -95,13 +79,10 @@ class JaiRequest:
             raise TypeError("Invalid data")
 
         jai_req = JaiRequest()
-
         if max_tokens := data.get("max_tokens"):
             jai_req.max_tokens = max_tokens
-
         if messages := data.get("messages"):
             jai_req.messages = [JaiMessage.parse(jai_msg) for jai_msg in messages]
-
         if models := data.get("model"):
             for model in comma_split(models.lower()):
                 if "/" in model:
@@ -111,48 +92,32 @@ class JaiRequest:
                     jai_req.models["google"] = model
                 elif model.startswith("deepseek-"):
                     jai_req.models["deepseek"] = model
+                elif unknown := jai_req.models.get("unknown"):
+                    jai_req.models["unknown"] = f"{unknown}, {model}"
                 else:
-                    # Build a comma-separated list of unknown models
-                    if unknown := jai_req.models.get("unknown"):
-                        jai_req.models["unknown"] = f"{unknown}, {model}"
-                    else:
-                        jai_req.models["unknown"] = model
-
+                    jai_req.models["unknown"] = model
         if stream := data.get("stream"):
             jai_req.stream = stream
-
         if temperature := data.get("temperature"):
             jai_req.temperature = temperature
-
         if top_k := data.get("top_k"):
             jai_req.top_k = top_k
-
         if top_p := data.get("top_p"):
             jai_req.top_p = top_p
-
         if frequency_penalty := data.get("frequency_penalty"):
             jai_req.frequency_penalty = frequency_penalty
-
         if repetition_penalty := data.get("repetition_penalty"):
             jai_req.repetition_penalty = repetition_penalty
 
-        # Read reasoning effort from JanitorAI
         effort = data.get("reasoning_effort")
         reasoning = data.get("reasoning")
-
         if isinstance(reasoning, dict):
             effort = reasoning.get("effort") or effort
-
         if isinstance(effort, str):
             effort = effort.lower().strip()
-
             if effort in ("low", "medium", "high"):
                 jai_req.reasoning_effort = effort
-
         return jai_req
-
-
-################################################################################
 
 
 @dataclass(kw_only=True, slots=True)
@@ -165,8 +130,6 @@ class JaiResultTokenUsage:
 
 @dataclass(kw_only=True, slots=True)
 class JaiResultMetadata:
-    "JanitorAI Generate Content Result Metadata"
-
     api_key_valid: bool = True
     rejection_feedback: str = ""
     token_usage: JaiResultTokenUsage | None = None
@@ -174,8 +137,6 @@ class JaiResultMetadata:
 
 @dataclass(init=False, kw_only=True, slots=True)
 class JaiResult:
-    "JanitorAI Generate Content Result"
-
     status: int
     text: str
     error: str
@@ -191,19 +152,14 @@ class JaiResult:
         metadata: JaiResultMetadata | None = None,
     ):
         self.status = status
-
         if status == 200:
             self.text = message
             self.error = ""
         else:
             self.text = ""
             self.error = message
-
         self.extras = extras
         self.metadata = metadata or JaiResultMetadata()
 
     def __bool__(self) -> bool:
         return self.status == 200
-
-
-################################################################################
