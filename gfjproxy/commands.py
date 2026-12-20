@@ -305,6 +305,22 @@ def think_text(args, user, jai_req, response):
         )
     )
 
+@command(argspec=r"low|medium|high|auto")
+def effort(args, user, jai_req, response):
+    """Configure OpenRouter reasoning effort."""
+
+    for level in ("low", "medium", "high"):
+        user.advsettings[f"or_effort_{level}"] = args == level
+
+    if jai_req.quiet_commands:
+        return response
+
+    return response.add_proxy_message(
+        f"OpenRouter effort preference: {args}"
+    )
+
+
+
 
 ################################################################################
 
