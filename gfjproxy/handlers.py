@@ -450,13 +450,31 @@ def handle_chat_message(
 
         settings["search"] = True
 
+    # OpenRouter reasoning effort control
+    if _resolve_provider(jai_req.api_key)[0] == "openrouter":
+        effort = next(
+            (
+                level
+                for level in ("low", "medium", "high")
+                if user.advsettings.get(f"or_effort_{level}")
+            ),
+            jai_req.reasoning_effort,
+        )
+
+        if effort:
+            settings["reasoning_effort"] = effort
+
+        xlog(
+            user,
+            f"JanitorAI reasoning: {jai_req.reasoning_effort}"
+        )
+
     if jai_req.use_fixturns or user.use_fixturns:
         xlog(
             user,
             "Fixing request turns"
-            + (" (for this message only)." if not user.use_fixturns else "."),
+            + (" (for this message only)" if not user.use_fixturns else ""),
         )
-
         if jai_req.messages[-1].role != "user":
             jai_req.messages.append(JaiMessage(content=".", role="user"))
 
