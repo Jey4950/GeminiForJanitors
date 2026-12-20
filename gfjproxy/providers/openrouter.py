@@ -17,46 +17,42 @@ def openrouter_generate_content(
     messages: list[JaiMessage],
     settings: dict[str, Any] | None = None,
 ) -> JaiResult:
-    """Wrapper around OpenRouter's Chat Completions API.
-
-    User paramater is only used for logging."""
-
-    openrouter_request = {
+    """Wrapper around OpenRouter's Chat Completions API."""
+    openrouter_request: dict[str, Any] = {
         "model": model,
         "stream": False,
         "messages": [
-            {
-                "content": message.content,
-                "role": message.role,
-            }
+            {"content": message.content, "role": message.role}
             for message in messages
         ],
     }
 
     for key, value in (settings or {}).items():
-        if key == "temperature":
-            openrouter_request["temperature"] = value
-        elif key == "max_tokens":
-            openrouter_request["max_tokens"] = value
-        elif key == "top_k":
-            openrouter_request["top_k"] = value
-        elif key == "top_p":
-            openrouter_request["top_p"] = value
-        elif key == "frequency_penalty":
-            openrouter_request["frequency_penalty"] = value
+        if key in ("temperature", "max_tokens", "top_k", "top_p", "frequency_penalty"):
+            openrouter_request[key] = value
         elif key == "repetition_penalty":
             openrouter_request["presence_penalty"] = value
-   
+
+    # Gemini 4 reasoning control
+    base = model.split(":", 1)[0].removeprefix("openrouter/")
+    if base in {
+        "google/gemini-4-neon",
+        "google/gemini-4-carbon",
+        "google/gemini-4-argon",
+        "google/gemini-4-hydrogen",
+        "google/gemini-4-helium",
+    }:
+        effort = (settings or {}).get("reasoning_effort")
+        if effort not in ("low", "medium", "high"):
+            effort = "low"
+        openrouter_request["reasoning"] = {"effort": effort}
+        xlog(user, f"OpenRouter reasoning effort: {effort}")
+
     if (settings or {}).get("search"):
         openrouter_request["tools"] = [
-            {
-                "type": "openrouter:web_search",
-                "parameters": {
-                    "engine": "native"
-                }
-            }
+            {"type": "openrouter:web_search", "parameters": {"engine": "native"}}
         ]
-        
+
     headers = {
         "Authorization": f"Bearer {api_key}",
         "HTTP-Referer": PROXY_URL,
@@ -78,8 +74,12 @@ def openrouter_generate_content(
     except httpx2.HTTPStatusError as e:
         message = "Error from OpenRouter"
         extras = ""
-
-        if isinstance(error := e.response.json().get("error"), dict):
+        try:
+            body = e.response.json()
+        except ValueError:
+            body = {}
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
             if error_code := error.get("code"):
                 message += f" ({error_code})"
             if error_message := error.get("message"):
@@ -89,8 +89,6 @@ def openrouter_generate_content(
                     extras = str(error_metadata.get("raw", ""))
                 else:
                     extras = str(error_metadata)
-        else:
-            xlog(user, f"{message}: {e.response.text!r}")
 
         if e.response.is_client_error:
             track_stats("openrouter.failed.client")
@@ -98,12 +96,15 @@ def openrouter_generate_content(
             track_stats("openrouter.failed.server")
         else:
             track_stats("openrouter.failed.unknown")
-
         return JaiResult(e.response.status_code, message, extras=extras)
-    except Exception as e:  # ruff: ignore[BLE001]
-        xlog(user, repr(e))
+    except Exception as e:  # noqa: BLE001
+        xlog(user, f"OpenRouter exception: {type(e).__name__}")
         track_stats("openrouter.failed.exception")
-        return JaiResult(502, "Unhanded exception from OpenRouter.")
+        return JaiResult(502, "Unhandled exception from OpenRouter.")
+
+    if not isinstance(openrouter_result, dict):
+        track_stats("openrouter.failed.anomalous")
+        return JaiResult(502, "Invalid response from OpenRouter.")
 
     if isinstance(error := openrouter_result.get("error"), dict) and error:
         message = "Error from OpenRouter"
@@ -111,7 +112,6 @@ def openrouter_generate_content(
             message += f" ({error_code})"
         if error_message := error.get("message"):
             message += f": {error_message}"
-        xlog(user, f"Error despite successful status: {openrouter_result!r}")
         track_stats("openrouter.failed.anomalous")
         return JaiResult(502, message)
 
@@ -121,16 +121,32 @@ def openrouter_generate_content(
         text = ""
 
     metadata = JaiResultMetadata()
-    if usage := openrouter_result.get("usage"):
+    usage = openrouter_result.get("usage")
+    if isinstance(usage, dict) and usage:
+        completion_details = usage.get("completion_tokens_details")
+        prompt_details = usage.get("prompt_tokens_details")
+        reasoning_tokens = (
+            completion_details.get("reasoning_tokens")
+            if isinstance(completion_details, dict) else None
+        )
+        cached_tokens = (
+            prompt_details.get("cached_tokens")
+            if isinstance(prompt_details, dict) else None
+        )
+        prompt_tokens = usage.get("prompt_tokens")
         metadata.token_usage = JaiResultTokenUsage(
-            prompt_tokens=usage.get("prompt_tokens"),
+            prompt_tokens=prompt_tokens,
             completion_tokens=usage.get("completion_tokens"),
+            reasoning_tokens=reasoning_tokens,
             total_tokens=usage.get("total_tokens"),
         )
+        xlog(user, f"Cached tokens: {cached_tokens}")
+        xlog(user, f"OpenRouter cost (USD): {usage.get('cost')}")
+        if isinstance(prompt_tokens, int) and prompt_tokens > 0 and isinstance(cached_tokens, int):
+            xlog(user, f"Cache hit rate: {cached_tokens / prompt_tokens:.2%}")
 
     if not text:
-        # Rejection?
-        xlog(user, f"No result text: {openrouter_result!r}")
+        xlog(user, "No result text from OpenRouter")
         track_stats("openrouter.rejected")
         return JaiResult(502, "Response blocked/empty.", metadata=metadata)
 
